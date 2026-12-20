@@ -88,7 +88,7 @@ impl PlayerView {
     fn upload(&mut self, ctx: &egui::Context, damage: &[peek_core::Rect]) {
         let fb = &self.player.frame;
         let size = [fb.width() as usize, fb.height() as usize];
-        if self.needs_full || self.texture.as_ref().is_none_or(|t| t.size() != size) {
+        if self.needs_full || self.texture.as_ref().is_none_or(|t| t.resolution() != size) {
             let px: &[Color32] = bytemuck::cast_slice(fb.pixels());
             self.texture = Some(ctx.load_texture("player", ColorImage::new(size, px.to_vec()), TextureOptions::LINEAR));
             self.needs_full = false;

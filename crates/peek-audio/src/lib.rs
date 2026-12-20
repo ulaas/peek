@@ -145,10 +145,13 @@ fn build_stream() -> anyhow::Result<(cpal::Stream, Arc<Shared>)> {
     tracing::debug!(rate = config.sample_rate, channels = config.channels, ?format, "audio output");
     let err = |e| tracing::warn!("audio output: {e}");
     let stream = match format {
-        cpal::SampleFormat::F32 => device.build_output_stream(&config, writer::<f32>(shared.clone()), err, None),
-        cpal::SampleFormat::I16 => device.build_output_stream(&config, writer::<i16>(shared.clone()), err, None),
-        cpal::SampleFormat::U16 => device.build_output_stream(&config, writer::<u16>(shared.clone()), err, None),
-        cpal::SampleFormat::I32 => device.build_output_stream(&config, writer::<i32>(shared.clone()), err, None),
+        cpal::SampleFormat::F32 => device.build_output_stream(config, writer::<f32>(shared.clone()), err, None),
+        cpal::SampleFormat::F64 => device.build_output_stream(config, writer::<f64>(shared.clone()), err, None),
+        cpal::SampleFormat::I16 => device.build_output_stream(config, writer::<i16>(shared.clone()), err, None),
+        cpal::SampleFormat::U16 => device.build_output_stream(config, writer::<u16>(shared.clone()), err, None),
+        // cpal 0.18 ranks I32 and I24 above I16 when picking the default output format.
+        cpal::SampleFormat::I24 => device.build_output_stream(config, writer::<cpal::I24>(shared.clone()), err, None),
+        cpal::SampleFormat::I32 => device.build_output_stream(config, writer::<i32>(shared.clone()), err, None),
         other => return Err(anyhow!("unsupported output sample format {other:?}")),
     }
     .context("cannot open the audio output")?;

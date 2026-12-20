@@ -375,7 +375,7 @@ impl SessionView {
     fn upload(&mut self, ctx: &egui::Context) {
         let Some(h) = &self.handle else { return };
         let (fw, fh) = h.frame.size();
-        let size_ok = self.texture.as_ref().is_some_and(|t| t.size() == [fw as usize, fh as usize]);
+        let size_ok = self.texture.as_ref().is_some_and(|t| t.resolution() == [fw as usize, fh as usize]);
         if !size_ok {
             h.frame.invalidate();
         }
@@ -383,7 +383,7 @@ impl SessionView {
         let recorder = &self.recorder;
         let id = self.id;
         h.frame.read_dirty(|fb, rects| {
-            let full = texture.as_ref().is_none_or(|t| t.size() != [fb.width() as usize, fb.height() as usize]);
+            let full = texture.as_ref().is_none_or(|t| t.resolution() != [fb.width() as usize, fb.height() as usize]);
             if full {
                 let px: &[Color32] = bytemuck::cast_slice(fb.pixels());
                 let img = ColorImage::new([fb.width() as usize, fb.height() as usize], px.to_vec());

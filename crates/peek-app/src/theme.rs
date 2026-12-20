@@ -81,7 +81,8 @@ fn tune(style: &mut Style, dark: bool) {
         spread: 0,
         color: Color32::from_black_alpha(if dark { 90 } else { 30 }),
     };
-    v.striped = false;
+    v.grid.striped = false;
+    v.table.striped = false;
     // Grid-fitted glyphs; no sub-pixel binning, which trades sharpness for spacing.
     v.text_options.font_hinting = true;
     v.text_options.subpixel_binning = false;

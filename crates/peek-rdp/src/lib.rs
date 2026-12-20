@@ -10,18 +10,18 @@ mod clipboard;
 
 use anyhow::Context;
 use clipboard::ClipboardLink;
-use ironrdp::connector::{self, ConnectionResult, Credentials, DesktopSize};
+use ironrdp::connector::{self, AudioPlaybackMode, ConnectionResult, Credentials, DesktopSize};
 use ironrdp::core::WriteBuf;
 use ironrdp::displaycontrol::client::DisplayControlClient;
 use ironrdp::displaycontrol::pdu::MonitorLayoutEntry;
 use ironrdp::graphics::image_processing::PixelFormat;
 use ironrdp::input::{Database, MousePosition, Operation, Scancode, WheelRotations};
-use ironrdp::pdu::gcc::KeyboardType;
+use ironrdp::pdu::gcc::{ConnectionType, KeyboardType, RdpVersion};
 use ironrdp::pdu::geometry::InclusiveRectangle;
-use ironrdp::pdu::rdp::capability_sets::{MajorPlatformType, client_codecs_capabilities};
+use ironrdp::pdu::rdp::capability_sets::{MajorPlatformType, RailSupportLevel, client_codecs_capabilities};
 use ironrdp::pdu::rdp::client_info::{CompressionType, PerformanceFlags, TimezoneInfo};
 use ironrdp::session::image::DecodedImage;
-use ironrdp::session::{ActiveStage, ActiveStageBuilder, ActiveStageOutput, fast_path};
+use ironrdp::session::{ActiveStage, ActiveStageBuilder, ActiveStageOutput};
 use ironrdp_tokio::{FramedWrite as _, single_sequence_step_read, split_tokio_framed};
 use peek_core::{
     ConnectRequest, CursorImage, CursorUpdate, Experience, InputEvent, KeyCode, MouseButton, Rect, SessionCommand,
@@ -68,24 +68,35 @@ fn connector_config(req: &ConnectRequest, width: u16, height: u16) -> connector:
     let raw_user = creds.username.clone().or_else(|| req.endpoint.username.clone()).unwrap_or_default();
     let (domain, username) = split_user(&raw_user, creds.domain.as_deref());
     let client_name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "peek".into());
+    let audio_mode = if req.options.audio { AudioPlaybackMode::Client } else { AudioPlaybackMode::Disabled };
 
     connector::Config {
         credentials: Credentials::UsernamePassword { username, password: creds.password.clone().unwrap_or_default() },
         domain,
         enable_tls: true,
         enable_credssp: true,
-        keyboard_type: KeyboardType::IbmEnhanced,
+        enable_standard_rdp_security: false,
+        keyboard_type: KeyboardType::IBM_ENHANCED,
         keyboard_subtype: 0,
         keyboard_layout: req.options.keyboard_layout,
         keyboard_functional_keys_count: 12,
+        connection_type: ConnectionType::Lan,
         ime_file_name: String::new(),
         dig_product_id: String::new(),
         desktop_size: DesktopSize { width, height },
+        monitor_layout: None,
+        monitor_extended_layout: None,
         desktop_scale_factor: req.options.scale_percent,
+        desktop_physical_size: None,
+        desktop_orientation: None,
+        device_scale_factor: None,
+        relative_mouse_input: false,
         bitmap: Some(connector::BitmapConfig {
             lossy_compression: true,
             color_depth: u32::from(req.options.experience.color_depth),
             codecs: client_codecs_capabilities(&[]).expect("default codec list"),
+            // The session does not render MS-RDPEGDI drawing orders.
+            drawing_orders: false,
         }),
         client_build: 0,
         client_name,
@@ -100,16 +111,26 @@ fn connector_config(req: &ConnectRequest, width: u16, height: u16) -> connector:
         pointer_software_rendering: false,
         request_data: None,
         autologon: false,
+        audio_playback_mode: Some(audio_mode),
+        // Ignored: `audio_playback_mode` is set.
+        #[expect(deprecated, reason = "the field must still be initialized; audio_playback_mode overrides it")]
         enable_audio_playback: req.options.audio,
+        enable_audio_capture: false,
+        redirect_multiple_audio_devices: false,
         // XCRUSH, the strongest bulk compressor Windows offers.
         compression_type: req.options.experience.compression.then_some(CompressionType::Rdp61),
         multitransport_flags: None,
+        support_dyn_vc_gfx_protocol: false,
+        rdp_version: RdpVersion::V5_PLUS,
         performance_flags: performance_flags(&req.options.experience),
         hardware_id: None,
         license_cache: None,
         timezone_info: TimezoneInfo::default(),
+        dynamic_time_zone: None,
         alternate_shell: String::new(),
         work_dir: String::new(),
+        remote_application_mode: false,
+        rail_support_level: RailSupportLevel::empty(),
     }
 }
 
@@ -202,6 +223,7 @@ async fn connect(
         None,
     )
     .await
+    .and_then(connector::ConnectionOutcome::into_connected)
     .map_err(rdp_err)?;
     Ok((result, framed, clip))
 }
@@ -347,7 +369,7 @@ async fn active_session(
             frame = reader.read_pdu() => {
                 let (action, payload) = frame.context("connection lost")?;
                 ctx.stats.add_in(payload.len());
-                stage.process(&mut image, action, &payload).map_err(|e| anyhow::anyhow!("{}", e.report()))?
+                stage.process(&mut image, action, &payload, reader.last_read_at()).map_err(|e| anyhow::anyhow!("{}", e.report()))?
             }
             cmd = ctx.commands.recv() => match cmd {
                 None | Some(SessionCommand::Disconnect) => stage.graceful_shutdown().map_err(|e| anyhow::anyhow!("{e}"))?,
@@ -434,8 +456,10 @@ async fn active_session(
                         if let connector::connection_activation::ConnectionActivationState::Finalized {
                             desktop_size,
                             share_id,
+                            static_channel_chunk_size,
                             enable_server_pointer,
                             pointer_software_rendering,
+                            ..
                         } = activation.connection_activation_state()
                         {
                             image = DecodedImage::new(PixelFormat::RgbA32, desktop_size.width, desktop_size.height);
@@ -444,20 +468,23 @@ async fn active_session(
                                 width: desktop_size.width as u32,
                                 height: desktop_size.height as u32,
                             });
-                            stage.set_fastpath_processor(
-                                fast_path::ProcessorBuilder {
-                                    io_channel_id: activation.io_channel_id(),
-                                    user_channel_id: activation.user_channel_id(),
-                                    share_id,
-                                    enable_server_pointer,
-                                    pointer_software_rendering,
-                                    bulk_decompressor: None,
-                                }
-                                .build(),
-                            );
-                            stage.set_share_id(share_id);
-                            stage.set_enable_server_pointer(enable_server_pointer);
+                            if !stage.reactivate(
+                                activation.io_channel_id(),
+                                activation.user_channel_id(),
+                                share_id,
+                                enable_server_pointer,
+                                pointer_software_rendering,
+                                static_channel_chunk_size,
+                            ) {
+                                anyhow::bail!("reactivation failed: invalid channel chunk size");
+                            }
                             break;
+                        }
+                        if matches!(
+                            activation.connection_activation_state(),
+                            connector::connection_activation::ConnectionActivationState::Redirected { .. }
+                        ) {
+                            anyhow::bail!("the server redirected the session, which Peek does not follow");
                         }
                     }
                 }

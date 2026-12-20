@@ -14,11 +14,11 @@ peek-core.workspace = true
 anyhow.workspace = true
 tracing.workspace = true
 tokio.workspace = true
-ironrdp = { version = "0.17", features = ["core", "connector", "session", "graphics", "input", "pdu", "svc", "dvc", "displaycontrol", "rdpsnd", "cliprdr", "rdpdr"] }
-ironrdp-tokio = "0.10"
-ironrdp-tls = { version = "0.2", features = ["rustls-ring"] }
-ironrdp-error = "0.2"
+ironrdp = { version = "0.19.0", features = ["core", "connector", "session", "graphics", "input", "pdu", "svc", "dvc", "displaycontrol", "rdpsnd", "cliprdr", "rdpdr"] }
+ironrdp-tokio = "0.14.0"
+ironrdp-tls = { version = "0.3.2", features = ["rustls-aws-lc-rs"] }
+ironrdp-error = "0.2.1"
 peek-audio = { workspace = true, optional = true }
-opus2 = { version = "0.4", optional = true }
-x509-cert = "0.2"
-sha2 = "0.10"
+opus2 = { version = "0.4.0", optional = true }
+x509-cert = "0.3.2"
+sha2 = "0.11.3"

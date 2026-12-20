@@ -82,7 +82,7 @@ cargo run -p peek-vnc --example testserver -- 5999 [password]   # local VNC test
 cargo run -p peek-record --features mp4 --example export -- in.peekrec out.mp4 [--check frame.bmp]
 ```
 
-Building needs Rust 1.90+ and CMake (for the bundled Opus); on Linux also `libasound2-dev` and `pkg-config`.
+Building needs Rust 1.95+ and CMake (for the bundled Opus); on Linux also `libasound2-dev` and `pkg-config`.
 
 macOS app and disk image (Apple silicon), on a Mac with the Xcode command line tools and `brew install cmake`:
 

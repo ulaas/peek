@@ -244,7 +244,7 @@ fn hex(bytes: &[u8]) -> String {
 fn agent(source: &Source, total: Duration) -> ureq::Agent {
     let tls = ureq::tls::TlsConfig::builder()
         .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-        .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
         .build();
     let mut config = ureq::Agent::config_builder()
         .https_only(source.https_only)
@@ -1100,8 +1100,17 @@ fn open_verified(msi: &Path, sha256: &str) -> Result<std::fs::File, String> {
         options.share_mode(1); // FILE_SHARE_READ: others may read, nothing else
     }
     let mut file = options.open(msi).map_err(|e| format!("The installer could not be opened ({e})"))?;
+    // sha2 0.11 no longer implements io::Write, so feed the hasher by hand.
     let mut hash = Sha256::new();
-    std::io::copy(&mut file, &mut hash).map_err(|e| format!("The installer could not be read ({e})"))?;
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        match file.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => hash.update(&buf[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(format!("The installer could not be read ({e})")),
+        }
+    }
     if hex(&hash.finalize()) != sha256.to_ascii_lowercase() {
         return Err("The installer changed after it was checked, so it was not run".into());
     }

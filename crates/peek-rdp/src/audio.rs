@@ -13,12 +13,12 @@
 //! Decoded audio plays through [`peek_audio::AudioOut`] and is copied to the
 //! session's audio tap (recording).
 
-use ironrdp::core::{Decode as _, ReadCursor, impl_as_any};
+use ironrdp::core::{Decode as _, Encode as _, ReadCursor, impl_as_any};
 use ironrdp::pdu::PduResult;
 use ironrdp::pdu::gcc::ChannelName;
 use ironrdp::rdpsnd::pdu::{
     AudioFormat, AudioFormatFlags, ClientAudioFormatPdu, ClientAudioOutputPdu, QualityMode, QualityModePdu,
-    ServerAudioOutputPdu, TrainingConfirmPdu, Version, VolumePdu, WaveConfirmPdu, WaveFormat,
+    ServerAudioOutputPdu, TrainingConfirmPdu, Version, VolumePdu, WaveConfirmPdu, WaveFormat, WavePdu,
 };
 use ironrdp::svc::{CompressionCondition, SvcClientProcessor, SvcMessage, SvcProcessor};
 use peek_audio::AudioOut;
@@ -147,6 +147,8 @@ pub struct SoundChannel {
     sound: SessionSound,
     /// Formats agreed with the server; waves index into this list.
     agreed: Vec<AudioFormat>,
+    /// A pre-v8 WaveInfo whose audio arrives as the next channel message (MS-RDPEA 2.2.3.4).
+    pending: Option<WavePdu>,
 }
 
 impl std::fmt::Debug for SoundChannel {
@@ -159,7 +161,7 @@ impl_as_any!(SoundChannel);
 
 impl SoundChannel {
     pub fn new(sound: SessionSound) -> Self {
-        Self { sound, agreed: Vec::new() }
+        Self { sound, agreed: Vec::new(), pending: None }
     }
 
     fn reply(pdu: ClientAudioOutputPdu) -> SvcMessage {
@@ -170,6 +172,28 @@ impl SoundChannel {
         let format = self.agreed.get(usize::from(format_no)).cloned();
         self.sound.play(format.as_ref(), data);
         vec![Self::reply(ClientAudioOutputPdu::WaveConfirm(WaveConfirmPdu { timestamp, block_no }))]
+    }
+
+    /// Completes a pre-v8 WaveInfo with its Wave message: four pad bytes, which stand for the
+    /// WaveInfo's data prefix, then the rest of the audio, `audio_length` bytes in all.
+    fn finish_wave(&mut self, info: WavePdu, payload: &[u8]) -> Vec<SvcMessage> {
+        let len = usize::from(info.audio_length);
+        match payload.get(4..len) {
+            Some(rest) => {
+                let mut data = Vec::with_capacity(len);
+                data.extend_from_slice(&info.data_prefix);
+                data.extend_from_slice(rest);
+                self.wave(info.format_no, &data, info.timestamp, info.block_no)
+            }
+            None => {
+                // Still confirm, so the server keeps its latency accounting going.
+                tracing::warn!(got = payload.len(), expected = len, "audio: short wave payload");
+                vec![Self::reply(ClientAudioOutputPdu::WaveConfirm(WaveConfirmPdu {
+                    timestamp: info.timestamp,
+                    block_no: info.block_no,
+                }))]
+            }
+        }
     }
 }
 
@@ -183,6 +207,10 @@ impl SvcProcessor for SoundChannel {
     }
 
     fn process(&mut self, payload: &[u8]) -> PduResult<Vec<SvcMessage>> {
+        // The Wave message that follows a WaveInfo has no RDPSND header.
+        if let Some(info) = self.pending.take() {
+            return Ok(self.finish_wave(info, payload));
+        }
         let pdu = match ServerAudioOutputPdu::decode(&mut ReadCursor::new(payload)) {
             Ok(p) => p,
             Err(e) => {
@@ -194,6 +222,7 @@ impl SvcProcessor for SoundChannel {
         Ok(match pdu {
             ServerAudioOutputPdu::AudioFormat(af) => {
                 self.sound.close();
+                self.pending = None;
                 self.agreed = self.sound.choose(&af.formats);
                 let offered: Vec<String> = af.formats.iter().map(describe).collect();
                 let chosen: Vec<String> = self.agreed.iter().map(describe).collect();
@@ -222,7 +251,17 @@ impl SvcProcessor for SoundChannel {
                 }))]
             }
             ServerAudioOutputPdu::Wave2(w) => self.wave(w.format_no, &w.data, w.timestamp, w.block_no),
-            ServerAudioOutputPdu::Wave(w) => self.wave(w.format_no, &w.data, w.timestamp, w.block_no),
+            ServerAudioOutputPdu::Wave(w) => {
+                // Header and WaveInfo; anything after it is the Wave message sent in the same buffer.
+                let info_len = 4 + w.size();
+                match payload.get(info_len..) {
+                    Some(rest) if !rest.is_empty() => self.finish_wave(w, rest),
+                    _ => {
+                        self.pending = Some(w);
+                        Vec::new()
+                    }
+                }
+            }
             ServerAudioOutputPdu::Volume(v) => {
                 self.sound.set_volume(v);
                 Vec::new()
@@ -331,6 +370,39 @@ mod tests {
         let wave = Wave2Pdu { timestamp: 2, format_no: 0, block_no: 4, audio_timestamp: 0, data: Cow::Borrowed(&data) };
         ch.process(&server(ServerAudioOutputPdu::Wave2(wave))).unwrap();
         assert_eq!(rx.try_recv().unwrap().rate, 22_050);
+    }
+
+    /// Pre-v8 servers send a WaveInfo, then the audio as a separate message with no header whose
+    /// first four bytes stand for the WaveInfo's data prefix.
+    #[test]
+    fn wave_info_then_wave() {
+        let control = Arc::new(AudioControl::default());
+        control.set_muted(true);
+        let (tx, rx) = std::sync::mpsc::channel();
+        control.set_tap(Some(tx));
+        let mut ch = SoundChannel::new(SessionSound::new(control, false));
+        let offer = ServerAudioFormatPdu { version: Version::V5, formats: vec![pcm(44_100, 2)] };
+        ch.process(&server(ServerAudioOutputPdu::AudioFormat(offer))).unwrap();
+
+        let audio: Vec<u8> = [100i16, -100, 200, -200].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let info = WavePdu {
+            timestamp: 5,
+            format_no: 0,
+            block_no: 9,
+            data_prefix: audio[..4].try_into().unwrap(),
+            audio_length: audio.len() as u16,
+        };
+        assert!(ch.process(&server(ServerAudioOutputPdu::Wave(info.clone()))).unwrap().is_empty());
+        let mut wave = vec![0u8; 4];
+        wave.extend_from_slice(&audio[4..]);
+        assert_eq!(ch.process(&wave).unwrap().len(), 1, "wave confirm");
+        assert_eq!(rx.try_recv().unwrap().samples, vec![100, -100, 200, -200]);
+
+        // Both in one buffer.
+        let mut both = server(ServerAudioOutputPdu::Wave(info));
+        both.extend_from_slice(&wave);
+        assert_eq!(ch.process(&both).unwrap().len(), 1);
+        assert_eq!(rx.try_recv().unwrap().samples, vec![100, -100, 200, -200]);
     }
 
     #[test]
