@@ -2,6 +2,14 @@
 
 The release workflow publishes the section for the tag being released as its notes.
 
+## 0.6.6
+
+Dependency updates.
+
+### Changed
+
+- Updated dependencies to their latest versions; TLS now uses `aws-lc-rs`
+
 ## 0.6.5
 
 On a Mac, Peek now updates itself.
