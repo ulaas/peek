@@ -9,6 +9,7 @@ mod logo;
 mod macos;
 mod mark;
 mod player;
+mod settings;
 mod theme;
 mod toolbar;
 mod update;

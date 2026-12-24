@@ -3,6 +3,7 @@ use crate::icons;
 use crate::keymap;
 use crate::logo;
 use crate::player::PlayerView;
+use crate::settings;
 use crate::theme;
 use crate::update::{self, Updater};
 use crate::util;
@@ -1994,94 +1995,33 @@ impl PeekApp {
         if !self.settings_open {
             return;
         }
-        let mut open = true;
-        let mut changed = false;
-        let mut cmd = None;
-        egui::Window::new("Settings")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .default_width(420.0)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| {
-                let s = &mut self.store.settings;
-                ui.label(RichText::new("Appearance").strong());
-                ui.horizontal(|ui| {
-                    for (t, label) in [(Theme::System, "System"), (Theme::Dark, "Dark"), (Theme::Light, "Light")] {
-                        if ui.selectable_value(&mut s.theme, t, label).changed() {
-                            theme::apply_preference(ctx, t);
-                            changed = true;
-                        }
-                    }
-                });
-                changed |= ui.checkbox(&mut s.show_stats, "Show connection statistics in new sessions").changed();
-                changed |= ui
-                    .checkbox(
-                        &mut s.grab_keyboard,
-                        "Send system keys (Windows key, Alt+Tab, Print Screen) to the remote computer",
-                    )
-                    .changed();
-                changed |= ui
-                    .checkbox(&mut s.toolbar.handle, "Show the session toolbar's handle at the edge of the screen")
-                    .on_hover_text("Ctrl+Alt+Home shows and hides the toolbar either way.")
-                    .changed();
-                ui.add_space(8.0);
-                ui.label(RichText::new("Recordings").strong());
-                let dir =
-                    self.store.settings.recordings_dir.clone().unwrap_or_else(|| self.store.paths.recordings.clone());
-                ui.label(RichText::new(dir.display().to_string()).monospace().small());
-                ui.horizontal(|ui| {
-                    if ui.button("Change…").clicked()
-                        && let Some(d) = rfd::FileDialog::new().set_directory(&dir).pick_folder()
-                    {
-                        self.store.settings.recordings_dir = Some(d);
-                        changed = true;
-                    }
-                    if ui.button("Open folder").clicked() {
-                        cmd = Some(Command::OpenRecordingsFolder);
-                    }
-                });
-                ui.add_space(8.0);
-                ui.label(RichText::new("Updates").strong());
-                changed |= ui
-                    .checkbox(&mut self.store.settings.check_updates, "Check for updates automatically")
-                    .on_hover_text(
-                        "Once a day, when Peek starts, it asks GitHub for the latest release. Nothing is downloaded until you choose to update.",
-                    )
-                    .changed();
-                self.update_panel(ui);
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    if ui.button(format!("{}  About Peek", icons::INFO)).clicked() {
-                        cmd = Some(Command::About);
-                    }
-                    if let Some(dir) = util::log_dir()
-                        && ui
-                            .button(format!("{}  Log folder", icons::FOLDER_OPEN))
-                            .on_hover_text(dir.display().to_string())
-                            .clicked()
-                    {
-                        open_in_file_manager(&dir);
-                    }
-                    ui.label(
-                        RichText::new(format!(
-                            "{} · keyboard layout {:08X}",
-                            logo::short_commit(),
-                            self.keyboard_layout
-                        ))
-                        .small()
-                        .weak(),
-                    );
-                });
-            });
-        if changed {
+        let mut s = self.store.settings.clone();
+        let recordings = s.recordings_dir.clone().unwrap_or_else(|| self.store.paths.recordings.clone());
+        let logs = util::log_dir();
+        let build = format!("{} · keyboard layout {:08X}", logo::short_commit(), self.keyboard_layout);
+        let mut out = settings::show(ctx, &mut s, &recordings, logs.as_ref(), &build, |ui| self.update_panel(ui));
+        if out.pick_recordings
+            && let Some(d) = rfd::FileDialog::new().set_directory(&recordings).pick_folder()
+        {
+            s.recordings_dir = Some(d);
+            out.changed = true;
+        }
+        if out.changed {
+            self.store.settings = s;
             self.save_settings();
         }
-        if !open {
-            self.settings_open = false;
+        if out.open_recordings {
+            self.run_command(ctx, Command::OpenRecordingsFolder);
         }
-        if let Some(c) = cmd {
-            self.run_command(ctx, c);
+        if let (true, Some(dir)) = (out.open_logs, &logs) {
+            open_in_file_manager(dir);
+        }
+        if out.about {
+            // About is a plain window and would sit behind this dialog.
+            self.run_command(ctx, Command::About);
+        }
+        if out.close || out.about {
+            self.settings_open = false;
         }
     }
 
@@ -2316,7 +2256,7 @@ impl PeekApp {
     fn shortcuts(&mut self, ctx: &egui::Context) {
         let focused_session = self.any_session_focused();
         let text_focus = ctx.memory(|m| m.focused().is_some()) && !focused_session;
-        if self.palette.is_some() || self.editor.is_some() {
+        if self.palette.is_some() || self.editor.is_some() || self.settings_open {
             return;
         }
         if focused_session {

@@ -126,7 +126,7 @@ pub fn ghost_button(ui: &mut Ui, icon: &str, text: &str) -> Response {
     ui.painter().rect(
         rect,
         CornerRadius::same(8),
-        lerp_color(v.faint_bg_color.gamma_multiply(0.5), v.faint_bg_color, t),
+        lerp_color(v.window_fill, v.faint_bg_color, 0.5 + 0.5 * t),
         Stroke::new(1.0, v.widgets.noninteractive.bg_stroke.color.gamma_multiply(0.6 + 0.4 * t)),
         egui::StrokeKind::Inside,
     );
@@ -733,4 +733,75 @@ pub fn secondary_button(ui: &mut Ui, text: &str, size: Vec2) -> Response {
     );
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, FontId::proportional(13.5), v.text_color());
     resp.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// Rounded square with an icon in the accent color, for the head of a dialog.
+pub fn icon_tile(ui: &mut Ui, icon: &str, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+    let accent = theme::accent(ui);
+    ui.painter().rect_filled(rect, CornerRadius::same((size / 4.0) as u8), accent.gamma_multiply(0.16));
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, icon, FontId::proportional(size * 0.52), accent);
+}
+
+const ROW_PAD: Vec2 = Vec2::new(14.0, 10.0);
+
+/// Line between two rows of a card.
+pub fn row_divider(ui: &mut Ui) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
+    let color = ui.visuals().widgets.noninteractive.bg_stroke.color;
+    ui.painter().rect_filled(rect.shrink2(Vec2::new(ROW_PAD.x, 0.0)), CornerRadius::ZERO, color);
+}
+
+/// Title over a wrapped description on the left; returns the row and the space for the
+/// control on the right.
+fn row_text(ui: &mut Ui, title: &str, about: &str, control_w: f32, sense: Sense) -> (Rect, Response) {
+    let width = ui.available_width();
+    let text_w = (width - control_w - ROW_PAD.x * 3.0).max(80.0);
+    let layout =
+        |text: &str, size, color| ui.painter().layout(text.to_owned(), FontId::proportional(size), color, text_w);
+    let title = layout(title, 13.5, text_color(ui));
+    let about = layout(about, 12.0, weak_color(ui));
+    let gap = 2.0;
+    let text_h = title.size().y + gap + about.size().y;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, text_h.max(30.0) + ROW_PAD.y * 2.0), sense);
+    let at = Pos2::new(rect.left() + ROW_PAD.x, rect.center().y - text_h / 2.0);
+    let below = at + Vec2::new(0.0, title.size().y + gap);
+    ui.painter().galley(at, title, text_color(ui));
+    ui.painter().galley(below, about, weak_color(ui));
+    let inner = rect.shrink2(ROW_PAD);
+    (Rect::from_min_max(Pos2::new(inner.right() - control_w, inner.top()), inner.max), resp)
+}
+
+/// Setting with a control of its own, right-aligned in `control_w` points.
+pub fn setting_row(ui: &mut Ui, title: &str, about: &str, control_w: f32, control: impl FnOnce(&mut Ui)) {
+    let (space, _) = row_text(ui, title, about, control_w, Sense::hover());
+    let layout = egui::Layout::right_to_left(egui::Align::Center);
+    ui.scope_builder(egui::UiBuilder::new().max_rect(space).layout(layout), control);
+}
+
+/// On/off setting: a click anywhere in the row flips the switch. True when it changed.
+pub fn toggle_row(ui: &mut Ui, title: &str, about: &str, on: &mut bool) -> bool {
+    let size = Vec2::new(38.0, 22.0);
+    let (space, mut resp) = row_text(ui, title, about, size.x, Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    let (enabled, value) = (ui.is_enabled(), *on);
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, enabled, value, title));
+
+    let v = ui.visuals();
+    let t = ui.ctx().animate_bool_with_time(resp.id.with("on"), *on, 0.14);
+    let hover = hover_t(ui, resp.id, resp.hovered());
+    let off = lerp_color(v.faint_bg_color, v.text_color(), 0.22 + 0.08 * hover);
+    let accent = lerp_color(theme::ACCENT_LIGHT, Color32::WHITE, 0.12 * hover);
+    let track = Rect::from_center_size(space.center(), size);
+    ui.painter().rect_filled(track, CornerRadius::same(11), lerp_color(off, accent, t));
+    let x = egui::lerp(track.left() + 11.0..=track.right() - 11.0, t);
+    ui.painter().circle_filled(Pos2::new(x, track.center().y), 8.0, Color32::WHITE);
+    if resp.has_focus() {
+        let ring = Stroke::new(1.5, theme::accent(ui));
+        ui.painter().rect_stroke(track.expand(2.5), CornerRadius::same(13), ring, egui::StrokeKind::Outside);
+    }
+    resp.on_hover_cursor(CursorIcon::PointingHand).changed()
 }

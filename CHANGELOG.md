@@ -7,6 +7,7 @@ The release workflow publishes the section for the tag being released as its not
 ### Changed
 
 - The session toolbar no longer opens when the pointer comes near the top of the remote screen. A small handle appears there instead; click it to open the toolbar, which closes when the pointer leaves it or you click the remote screen
+- The settings dialog has a new look: settings are grouped in cards with switches and a short explanation each, and it scrolls in a small window. Esc or a click outside closes it
 - Clicking a button in the session toolbar no longer leaves it open, and typing goes back to the remote computer when it closes
 
 ### Added
