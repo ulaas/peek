@@ -85,6 +85,7 @@ mod imp {
     use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::UI::Input::{RAWINPUTDEVICE, RIDEV_REMOVE, RegisterRawInputDevices};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, GetMessageW, KBDLLHOOKSTRUCT, LLKHF_ALTDOWN, LLKHF_EXTENDED, LLKHF_INJECTED, LLKHF_UP, MSG,
         PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_QUIT,
@@ -135,6 +136,26 @@ mod imp {
         unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) }
     }
 
+    /// HID usage page and usage of keyboards.
+    const RAW_KEYBOARD: (u16, u16) = (0x01, 0x06);
+
+    /// Stop raw keyboard input to this process. winit asks for it at startup, and while it is
+    /// on, Windows does not call the process's own keyboard hook when one of its windows has
+    /// focus, which is exactly when the hook is needed. egui does not use it: its keys come
+    /// from window messages. Raw mouse input is separate and stays.
+    fn stop_raw_keyboard() {
+        let device = RAWINPUTDEVICE {
+            usUsagePage: RAW_KEYBOARD.0,
+            usUsage: RAW_KEYBOARD.1,
+            dwFlags: RIDEV_REMOVE,
+            hwndTarget: std::ptr::null_mut(),
+        };
+        // SAFETY: one device, passed with its size; Windows does not keep the pointer.
+        if unsafe { RegisterRawInputDevices(&device, 1, size_of::<RAWINPUTDEVICE>() as u32) } == 0 {
+            tracing::warn!("raw keyboard input stays on: {}", std::io::Error::last_os_error());
+        }
+    }
+
     /// The hook on a thread of its own. Windows calls it through the message loop of the
     /// thread that installed it, and removes it without notice when answers are late: on
     /// the UI thread, a slow frame of a large remote screen was enough for that.
@@ -145,6 +166,7 @@ mod imp {
 
     impl HookThread {
         fn start() -> Option<Self> {
+            stop_raw_keyboard();
             let (tx, rx) = channel();
             let run = move || {
                 let mut msg = MSG::default();
@@ -240,6 +262,27 @@ mod imp {
             for _ in 0..3 {
                 HookThread::start().expect("the hook installs").stop();
             }
+        }
+
+        #[test]
+        fn raw_keyboard_input_is_turned_off() {
+            use windows_sys::Win32::UI::Input::GetRegisteredRawInputDevices;
+            let size = size_of::<RAWINPUTDEVICE>() as u32;
+            let registered = || {
+                let mut devices = [RAWINPUTDEVICE::default(); 8];
+                let mut len = devices.len() as u32;
+                // SAFETY: len is the capacity of the buffer.
+                let n = unsafe { GetRegisteredRawInputDevices(devices.as_mut_ptr(), &mut len, size) };
+                assert_ne!(n, u32::MAX);
+                devices[..n as usize].iter().any(|d| (d.usUsagePage, d.usUsage) == RAW_KEYBOARD)
+            };
+            // As winit does at startup.
+            let on = RAWINPUTDEVICE { usUsagePage: RAW_KEYBOARD.0, usUsage: RAW_KEYBOARD.1, ..Default::default() };
+            // SAFETY: one device, passed with its size.
+            assert_ne!(unsafe { RegisterRawInputDevices(&on, 1, size) }, 0);
+            assert!(registered());
+            stop_raw_keyboard();
+            assert!(!registered());
         }
     }
 }

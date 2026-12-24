@@ -17,6 +17,7 @@ The release workflow publishes the section for the tag being released as its not
 
 ### Fixed
 
+- Windows: shortcuts with the Windows key (Win+D, Win+E), Alt+Tab and Print Screen go to the remote computer while a session has focus. Windows did not call Peek's keyboard hook while Peek itself was in front, so they acted on the local computer
 - Windows: the Windows key keeps going to the remote computer when a large screen takes long to draw. Windows used to drop Peek's keyboard hook without notice, and the key opened the local Start menu
 - VNC: a shortcut with the Windows key (Command on a Mac keyboard, Super on Linux) arrives in order and once. The letter used to arrive a second time as typed text
 
