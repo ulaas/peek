@@ -2,6 +2,24 @@
 
 The release workflow publishes the section for the tag being released as its notes.
 
+## Unreleased
+
+### Changed
+
+- The session toolbar no longer opens when the pointer comes near the top of the remote screen. A small handle appears there instead; click it to open the toolbar, which closes when the pointer leaves it or you click the remote screen
+- Clicking a button in the session toolbar no longer leaves it open, and typing goes back to the remote computer when it closes
+
+### Added
+
+- Ctrl+Alt+Home shows and hides the session toolbar, also inside a session. The command palette has it too
+- Drag the handle, or the title in the toolbar, to move both along the edge or to the bottom of the screen. Peek remembers the place
+- A setting to turn the handle off, so nothing appears over the remote screen until you press Ctrl+Alt+Home
+
+### Fixed
+
+- Windows: the Windows key keeps going to the remote computer when a large screen takes long to draw. Windows used to drop Peek's keyboard hook without notice, and the key opened the local Start menu
+- VNC: a shortcut with the Windows key (Command on a Mac keyboard, Super on Linux) arrives in order and once. The letter used to arrive a second time as typed text
+
 ## 0.6.6
 
 Dependency updates.

@@ -10,6 +10,7 @@ mod macos;
 mod mark;
 mod player;
 mod theme;
+mod toolbar;
 mod update;
 mod util;
 mod view;

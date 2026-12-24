@@ -294,6 +294,24 @@ pub enum Theme {
     Light,
 }
 
+/// Where the session toolbar sits and whether its handle shows.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ToolbarSettings {
+    /// Show the handle at the edge; without it only Ctrl+Alt+Home opens the toolbar.
+    pub handle: bool,
+    /// Center along the edge, from 0 (left) to 1 (right).
+    pub x: f32,
+    /// At the bottom edge instead of the top.
+    pub bottom: bool,
+}
+
+impl Default for ToolbarSettings {
+    fn default() -> Self {
+        Self { handle: true, x: 0.5, bottom: false }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(default)]
@@ -316,6 +334,8 @@ pub struct Settings {
     /// The newer version the last check found, kept until it is installed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update_seen: Option<String>,
+    #[serde(default)]
+    pub toolbar: ToolbarSettings,
 }
 
 impl Default for Settings {
@@ -329,6 +349,7 @@ impl Default for Settings {
             check_updates: true,
             last_update_check: None,
             update_seen: None,
+            toolbar: ToolbarSettings::default(),
         }
     }
 }
@@ -648,6 +669,7 @@ grab_keyboard = false
             check_updates: false,
             last_update_check: Some(1_794_000_000),
             update_seen: Some("0.6.0".into()),
+            toolbar: ToolbarSettings { handle: false, x: 0.25, bottom: true },
             ..Default::default()
         };
         let text = toml::to_string_pretty(&s).unwrap();

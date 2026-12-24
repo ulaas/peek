@@ -6,6 +6,7 @@ use crate::grab::GrabbedKey;
 use crate::icons;
 use crate::keymap;
 use crate::theme;
+use crate::toolbar::{self, Toolbar};
 use crate::util::{self, LocalClip};
 use egui::{
     Align2, Color32, ColorImage, CursorIcon, Event, Pos2, Rect as ERect, Sense, TextureHandle, TextureOptions, Vec2,
@@ -15,7 +16,7 @@ use peek_core::{
     SessionCommand, SessionEvent, SessionHandle, SessionOptions, new_session,
 };
 use peek_record::Recorder;
-use peek_store::{ProfileOptions, Resolution, ScaleMode};
+use peek_store::{ProfileOptions, Resolution, ScaleMode, ToolbarSettings};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
@@ -37,13 +38,19 @@ pub enum Phase {
 /// Things the view asks the app to do.
 pub enum ViewAction {
     ToggleFullscreen,
-    SubmitCredentials { user: String, password: String, remember: bool },
+    SubmitCredentials {
+        user: String,
+        password: String,
+        remember: bool,
+    },
     Close,
     Toast(String, ToastKind),
     StartRecording,
     StopRecording,
     ServerIdentity(String),
     Connected,
+    /// The toolbar was moved: keep its new place.
+    SaveSettings,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -99,7 +106,9 @@ pub struct SessionView {
     rates: Rates,
     pub show_stats: bool,
     pub recorder: Option<Recorder>,
-    toolbar_pinned: bool,
+    toolbar: Toolbar,
+    /// Ctrl+Alt+Home is held: key repeat must not toggle the toolbar again.
+    toolbar_key: bool,
     last_clipboard: Option<LocalClip>,
     // credential form
     form_user: String,
@@ -154,7 +163,8 @@ impl SessionView {
             rates: Rates::default(),
             show_stats: false,
             recorder: None,
-            toolbar_pinned: false,
+            toolbar: Toolbar::default(),
+            toolbar_key: false,
             last_clipboard: None,
             form_password: String::new(),
             form_remember: true,
@@ -172,6 +182,16 @@ impl SessionView {
     /// Ask for keyboard focus when this view is next shown.
     pub fn take_focus(&mut self) {
         self.focus_pending = true;
+    }
+
+    /// Show or hide the session toolbar (Ctrl+Alt+Home).
+    pub fn toggle_toolbar(&mut self) {
+        if self.toolbar.visible() {
+            self.toolbar.pinned = false;
+            self.focus_pending |= self.toolbar.close();
+        } else {
+            self.toolbar.show(false, self.focused);
+        }
     }
 
     pub fn has_keyboard_focus(&self) -> bool {
@@ -507,6 +527,18 @@ impl SessionView {
         self.input(InputEvent::Key { code, down: false });
     }
 
+    /// The Home key went down or up. True if it was ours: Ctrl+Alt+Home.
+    fn toolbar_shortcut(&mut self, down: bool, ctrl_alt: bool) -> bool {
+        if !down {
+            return std::mem::take(&mut self.toolbar_key);
+        }
+        if ctrl_alt && !self.toolbar_key {
+            self.toolbar_key = true;
+            self.toggle_toolbar();
+        }
+        self.toolbar_key
+    }
+
     fn handle_input(
         &mut self,
         ui: &egui::Ui,
@@ -525,6 +557,9 @@ impl SessionView {
                 }
                 if down && code == KeyCode::Enter && self.grab_ctrl && self.grab_alt {
                     actions.push(ViewAction::ToggleFullscreen);
+                    continue;
+                }
+                if code == KeyCode::Home && self.toolbar_shortcut(down, self.grab_ctrl && self.grab_alt) {
                     continue;
                 }
                 if down && code == KeyCode::KeyV && self.grab_ctrl && !self.grab_alt {
@@ -601,6 +636,9 @@ impl SessionView {
                 Event::Key { key, physical_key, pressed, modifiers, .. } if keyboard_via_egui => {
                     if pressed && modifiers.ctrl && modifiers.alt && key == egui::Key::Enter {
                         actions.push(ViewAction::ToggleFullscreen);
+                        continue;
+                    }
+                    if key == egui::Key::Home && self.toolbar_shortcut(pressed, modifiers.ctrl && modifiers.alt) {
                         continue;
                     }
                     self.sync_modifiers(modifiers);
@@ -714,11 +752,20 @@ impl SessionView {
         }
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, grabbed: &[GrabbedKey], actions: &mut Vec<ViewAction>) {
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        grabbed: &[GrabbedKey],
+        bar: &mut ToolbarSettings,
+        actions: &mut Vec<ViewAction>,
+    ) {
         let ctx = ui.ctx().clone();
         let area = ui.available_rect_before_wrap();
         ui.painter().rect_filled(area, 0.0, theme::canvas(ui.visuals().dark_mode));
 
+        if !self.is_connected() {
+            self.toolbar.close();
+        }
         match self.phase.clone() {
             Phase::Connected => {}
             Phase::Connecting(status) => {
@@ -830,6 +877,7 @@ impl SessionView {
             self.sent_mods = egui::Modifiers::NONE;
             self.grab_ctrl = false;
             self.grab_alt = false;
+            self.toolbar_key = false;
         }
         self.focused = focused_now;
 
@@ -865,7 +913,11 @@ impl SessionView {
             }
         }
 
-        self.overlays(ui, area, hover_pos, actions);
+        // Back to work on the remote screen: the toolbar goes at once.
+        if self.toolbar.open && resp.is_pointer_button_down_on() {
+            self.toolbar.close();
+        }
+        self.overlays(ui, area, hover_pos, bar, actions);
     }
 
     fn credentials_card(
@@ -925,23 +977,113 @@ impl SessionView {
         });
     }
 
-    fn overlays(&mut self, ui: &mut egui::Ui, area: ERect, hover: Option<Pos2>, actions: &mut Vec<ViewAction>) {
-        let ctx = ui.ctx().clone();
-        let near_top = hover.is_some_and(|p| area.contains(p) && p.y - area.top() < 48.0);
-        let show_bar = near_top || self.toolbar_pinned || !self.focused;
+    /// The small pill at the edge that opens the toolbar and can be dragged elsewhere.
+    fn toolbar_handle(
+        &mut self,
+        ctx: &egui::Context,
+        area: ERect,
+        hover: Option<Pos2>,
+        bar: &mut ToolbarSettings,
+        actions: &mut Vec<ViewAction>,
+    ) {
+        // The bottom pixels of a normal window resize it; stay clear of them.
+        let (resizable, press) = ctx.input(|i| {
+            let v = i.viewport();
+            let press = if i.pointer.any_down() { i.pointer.press_origin() } else { None };
+            (!v.fullscreen.unwrap_or(false) && !v.maximized.unwrap_or(false), press)
+        });
+        let half = toolbar::HANDLE / 2.0;
+        let x = toolbar::anchor_x(bar, area).min(area.right() - half.x).max(area.left() + half.x);
+        let y =
+            if bar.bottom { area.bottom() - half.y - if resizable { 6.0 } else { 0.0 } } else { area.top() + half.y };
+        let at = Pos2::new(x, y);
+        if !self.toolbar.handle_visible(area, at, bar.bottom, hover, press) {
+            return;
+        }
+        let resp = egui::Area::new(egui::Id::unique(("toolbar-handle", self.id)))
+            .order(egui::Order::Foreground)
+            .fixed_pos(at - half)
+            .show(ctx, |ui| {
+                let (rect, resp) = ui.allocate_exact_size(toolbar::HANDLE, Sense::click_and_drag());
+                let t = ui.ctx().animate_bool_with_time(resp.id.with("hot"), resp.hovered() || resp.dragged(), 0.12);
+                let pill = ERect::from_center_size(rect.center(), egui::vec2(44.0 + 8.0 * t, 4.0 + 2.0 * t));
+                // Light on dark, so it shows on any remote picture.
+                ui.painter().rect_filled(pill.expand(1.5), 5.0, Color32::from_black_alpha(130));
+                ui.painter().rect_filled(pill, 4.0, Color32::from_white_alpha((150.0 + 90.0 * t) as u8));
+                resp
+            })
+            .inner
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text("Session toolbar (Ctrl+Alt+Home). Drag to move it.");
+        if self.toolbar.dragged(&resp, x, area, bar) {
+            actions.push(ViewAction::SaveSettings);
+        }
+        if resp.clicked() {
+            // The click itself took the keyboard from the session; hand it back afterwards.
+            self.toolbar.show(true, true);
+            ctx.request_repaint();
+        }
+    }
 
-        if show_bar {
-            egui::Area::new(egui::Id::unique(("toolbar", self.id)))
+    fn overlays(
+        &mut self,
+        ui: &mut egui::Ui,
+        area: ERect,
+        hover: Option<Pos2>,
+        bar: &mut ToolbarSettings,
+        actions: &mut Vec<ViewAction>,
+    ) {
+        let ctx = ui.ctx().clone();
+
+        if self.toolbar.open {
+            let (now, down, pressed_at) = ctx.input(|i| {
+                (i.time, i.pointer.any_down(), if i.pointer.any_pressed() { i.pointer.interact_pos() } else { None })
+            });
+            // A click outside the session means the keyboard is wanted there.
+            if pressed_at.is_some_and(|p| !area.contains(p)) {
+                self.toolbar.refocus = false;
+            }
+            if self.toolbar.should_close(hover, down || egui::Popup::is_any_open(&ctx), now) {
+                self.focus_pending |= self.toolbar.close();
+                ctx.request_repaint();
+            } else if let Some(left) = self.toolbar.closes_in(now) {
+                ctx.request_repaint_after(Duration::from_secs_f64(left));
+            }
+        }
+
+        if !self.toolbar.visible() {
+            if bar.handle {
+                self.toolbar_handle(&ctx, area, hover, bar, actions);
+            }
+        } else {
+            let (y, pivot) = if bar.bottom {
+                (area.bottom() - 8.0, Align2::CENTER_BOTTOM)
+            } else {
+                (area.top() + 8.0, Align2::CENTER_TOP)
+            };
+            let shown = egui::Area::new(egui::Id::unique(("toolbar", self.id)))
                 .order(egui::Order::Foreground)
-                .fixed_pos(Pos2::new(area.center().x, area.top() + 8.0))
-                .pivot(Align2::CENTER_TOP)
+                .fixed_pos(Pos2::new(toolbar::anchor_x(bar, area), y))
+                .pivot(pivot)
+                .constrain_to(area)
                 .show(&ctx, |ui| {
                     egui::Frame::popup(ui.style()).corner_radius(18).inner_margin(egui::vec2(10.0, 4.0)).show(
                         ui,
                         |ui| {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 4.0;
-                                ui.label(egui::RichText::new(&self.title).strong());
+                                let title = ui
+                                    .add(
+                                        egui::Label::new(egui::RichText::new(&self.title).strong())
+                                            .selectable(false)
+                                            .sense(Sense::drag()),
+                                    )
+                                    .on_hover_cursor(CursorIcon::Grab)
+                                    .on_hover_text("Drag to move the toolbar, also to the bottom edge");
+                                let center = self.toolbar.rect.map_or(area.center().x, |r| r.center().x);
+                                if self.toolbar.dragged(&title, center, area, bar) {
+                                    actions.push(ViewAction::SaveSettings);
+                                }
                                 ui.label(egui::RichText::new(&self.detail).weak().small());
                                 ui.separator();
                                 let mut scale = self.options.scale;
@@ -1012,8 +1154,15 @@ impl SessionView {
                                 }
                                 ui.toggle_value(&mut self.show_stats, icons::CHART_BAR)
                                     .on_hover_text("Connection statistics");
-                                ui.toggle_value(&mut self.toolbar_pinned, icons::PUSH_PIN)
-                                    .on_hover_text("Keep this toolbar visible");
+                                if ui
+                                    .toggle_value(&mut self.toolbar.pinned, icons::PUSH_PIN)
+                                    .on_hover_text("Keep this toolbar visible (Ctrl+Alt+Home hides it)")
+                                    .changed()
+                                {
+                                    // Unpinned, it closes like any open toolbar.
+                                    self.toolbar.open = true;
+                                    self.toolbar.refocus = true;
+                                }
                                 ui.separator();
                                 if ui
                                     .button(
@@ -1029,6 +1178,7 @@ impl SessionView {
                         },
                     );
                 });
+            self.toolbar.rect = Some(shown.response.rect);
         }
 
         if let Some(r) = &self.recorder {
@@ -1115,5 +1265,151 @@ impl SessionView {
 impl Drop for SessionView {
     fn drop(&mut self) {
         self.disconnect();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Key, Modifiers, PointerButton, pos2, vec2};
+
+    const SCREEN: Vec2 = vec2(1200.0, 800.0);
+
+    struct Rig {
+        ctx: egui::Context,
+        view: SessionView,
+        bar: ToolbarSettings,
+        time: f64,
+        saved: bool,
+    }
+
+    impl Rig {
+        fn new() -> Self {
+            let ctx = egui::Context::default();
+            let mut fonts = egui::FontDefinitions::default();
+            icons::install(&mut fonts);
+            ctx.set_fonts(fonts);
+            let endpoint = Endpoint::parse("vnc://test").unwrap();
+            let mut view = SessionView::new(1, endpoint, "Test".into(), ProfileOptions::default(), String::new());
+            view.phase = Phase::Connected;
+            view.remote = (1200, 800);
+            view.take_focus();
+            let mut rig = Self { ctx, view, bar: ToolbarSettings::default(), time: 0.0, saved: false };
+            rig.wait(0.2);
+            assert!(rig.view.focused);
+            rig
+        }
+
+        fn frame(&mut self, events: Vec<Event>) {
+            self.time += 0.05;
+            let input = egui::RawInput {
+                screen_rect: Some(ERect::from_min_size(Pos2::ZERO, SCREEN)),
+                time: Some(self.time),
+                events,
+                ..Default::default()
+            };
+            let mut actions = Vec::new();
+            let mut out = self.ctx.clone().run_ui(input, |ui| self.view.show(ui, &[], &mut self.bar, &mut actions));
+            out.textures_delta.clear();
+            self.saved |= actions.iter().any(|a| matches!(a, ViewAction::SaveSettings));
+        }
+
+        fn wait(&mut self, secs: f64) {
+            for _ in 0..(secs / 0.05).ceil() as u32 {
+                self.frame(vec![]);
+            }
+        }
+
+        fn point(&mut self, p: Pos2) {
+            self.frame(vec![Event::PointerMoved(p)]);
+            self.wait(0.1);
+        }
+
+        fn button(&mut self, pos: Pos2, pressed: bool) {
+            let modifiers = Modifiers::NONE;
+            self.frame(vec![Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers }]);
+        }
+
+        fn click(&mut self, p: Pos2) {
+            self.point(p);
+            self.button(p, true);
+            self.button(p, false);
+            self.wait(0.1);
+        }
+
+        fn shortcut(&mut self) {
+            let modifiers = Modifiers::CTRL | Modifiers::ALT;
+            // Held long enough to repeat once.
+            for (pressed, repeat) in [(true, false), (true, true), (false, false)] {
+                self.frame(vec![Event::Key { key: Key::Home, physical_key: None, pressed, repeat, modifiers }]);
+            }
+            self.wait(0.1);
+        }
+    }
+
+    #[test]
+    fn toolbar_stays_away_until_the_handle_is_clicked() {
+        let mut r = Rig::new();
+        r.point(pos2(300.0, 4.0));
+        r.wait(2.0);
+        assert!(!r.view.toolbar.visible(), "being near the top is not enough");
+        r.click(pos2(300.0, 4.0));
+        assert!(!r.view.toolbar.visible(), "the rest of the edge belongs to the remote screen");
+        r.click(pos2(600.0, 6.0));
+        assert!(r.view.toolbar.visible());
+        r.wait(2.0);
+        assert!(r.view.toolbar.visible(), "stays while the pointer is on it");
+        r.point(pos2(600.0, 500.0));
+        r.wait(1.0);
+        assert!(!r.view.toolbar.visible());
+        assert!(r.view.focused, "typing goes to the remote again");
+    }
+
+    #[test]
+    fn toolbar_shortcut_and_click_on_the_remote() {
+        let mut r = Rig::new();
+        r.bar.handle = false;
+        r.click(pos2(600.0, 6.0));
+        assert!(!r.view.toolbar.visible(), "no handle when it is turned off");
+        r.point(pos2(600.0, 500.0));
+        r.shortcut();
+        r.wait(3.0);
+        assert!(r.view.toolbar.visible());
+        r.shortcut();
+        assert!(!r.view.toolbar.visible());
+        r.shortcut();
+        r.click(pos2(600.0, 500.0));
+        assert!(!r.view.toolbar.visible());
+        assert!(r.view.focused);
+    }
+
+    #[test]
+    fn handle_drags_to_the_bottom_edge() {
+        let mut r = Rig::new();
+        let start = pos2(600.0, 6.0);
+        r.point(start);
+        r.button(start, true);
+        for p in [pos2(500.0, 200.0), pos2(300.0, 700.0)] {
+            r.frame(vec![Event::PointerMoved(p)]);
+        }
+        r.button(pos2(300.0, 700.0), false);
+        r.wait(0.1);
+        assert!(r.saved && r.bar.bottom && (r.bar.x - 0.25).abs() < 0.01, "{:?}", r.bar);
+        assert!(!r.view.toolbar.visible(), "a drag is not a click");
+        r.click(pos2(300.0, 788.0));
+        assert!(r.view.toolbar.visible());
+        assert!(r.view.toolbar.rect.unwrap().bottom() > 780.0);
+    }
+
+    #[test]
+    fn a_drag_on_the_remote_passes_under_the_handle() {
+        let mut r = Rig::new();
+        r.point(pos2(600.0, 300.0));
+        r.button(pos2(600.0, 300.0), true);
+        r.frame(vec![Event::PointerMoved(pos2(600.0, 6.0))]);
+        r.button(pos2(600.0, 6.0), false);
+        r.wait(0.1);
+        assert!(!r.view.toolbar.visible());
+        assert_eq!(r.bar, ToolbarSettings::default());
     }
 }

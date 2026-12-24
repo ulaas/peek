@@ -67,17 +67,21 @@ peek --version                # version and the commit it was built from
 | Ctrl+K | Command palette |
 | Ctrl+L | Quick connect |
 | Ctrl+Alt+Enter | Full screen (works inside a session) |
+| Ctrl+Alt+Home | Show or hide the session toolbar (works inside a session) |
 | Ctrl+N / Ctrl+W / Ctrl+Tab | New connection / close tab / next tab |
 
-Shortcuts other than Ctrl+Alt+Enter go to the remote computer while a session has focus. Click outside the session to use them locally.
+Shortcuts other than Ctrl+Alt+Enter and Ctrl+Alt+Home go to the remote computer while a session has focus. Click outside the session to use them locally.
 
-On a Mac the shortcuts use Cmd instead of Ctrl (Cmd+K, Cmd+L, …), except next tab (Control+Tab) and full screen (Control+Option+Enter). In an RDP session Cmd is sent as Ctrl, so Cmd+C, Cmd+V, Cmd+A and Cmd+Z do on Windows what they do on the Mac; Cmd+Q and Cmd+Tab stay with macOS. In a VNC session Cmd is sent as the Command/Meta key. `.peekrec` and `.rdp` files open from Finder (`.rdp` under *Open With*). The log is in `~/Library/Logs/Peek`, settings and the library in `~/Library/Application Support/dev.Peek.Peek`.
+The session toolbar opens from the small handle that appears when the pointer is near the top edge, and closes when the pointer leaves it. Drag the handle, or the title in the toolbar, to move both along the edge or to the bottom of the screen. The pin keeps the toolbar open. Settings can turn the handle off, which leaves Ctrl+Alt+Home.
+
+On a Mac the shortcuts use Cmd instead of Ctrl (Cmd+K, Cmd+L, …), except next tab (Control+Tab), full screen (Control+Option+Enter) and the session toolbar (Control+Option+Home; Home is Fn+Left on a MacBook). In an RDP session Cmd is sent as Ctrl, so Cmd+C, Cmd+V, Cmd+A and Cmd+Z do on Windows what they do on the Mac; Cmd+Q and Cmd+Tab stay with macOS. In a VNC session Cmd is sent as the Command/Meta key. `.peekrec` and `.rdp` files open from Finder (`.rdp` under *Open With*). The log is in `~/Library/Logs/Peek`, settings and the library in `~/Library/Application Support/dev.Peek.Peek`.
 
 ## Build
 
 ```
 ./scripts/dev.ps1 build            # cargo build, then target/ hygiene
 ./scripts/dev.ps1 test --workspace
+cargo xtask install                # release build, installed into ~/.local/bin (close Peek first on Windows)
 cargo run -p peek-vnc --example testserver -- 5999 [password]   # local VNC test server
 cargo run -p peek-record --features mp4 --example export -- in.peekrec out.mp4 [--check frame.bmp]
 ```
@@ -108,6 +112,7 @@ Disk use is kept in check by the build profiles (dependencies built without debu
 | `peek-record` | `.peekrec` writer and player |
 | `peek-store` | Library, settings, known hosts, keychain vault, `.rdp` import |
 | `peek-app` | The egui application (`peek` binary), including the update check and self-update (`update.rs`) |
+| `xtask` | Development tasks (`cargo xtask install`) |
 
 Logging: set `PEEK_LOG=debug`. Rendering defaults to DX12 and the power-saving GPU on Windows; override with `WGPU_BACKEND` / `WGPU_POWER_PREF`.
 

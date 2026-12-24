@@ -105,7 +105,8 @@ fn serve(mut s: TcpStream, password: Option<String>) -> std::io::Result<()> {
                 send_frame(&mut s, start.elapsed().as_secs_f32(), pointer, zrle, &mut z)?;
             }
             4 => {
-                let _: [u8; 7] = read_exact(&mut s)?;
+                let [down, _, _, k @ ..]: [u8; 7] = read_exact(&mut s)?;
+                println!("key {} {:#06x}", if down != 0 { "down" } else { "up  " }, u32::from_be_bytes(k));
             }
             5 => {
                 let [_, x0, x1, y0, y1]: [u8; 5] = read_exact(&mut s)?;

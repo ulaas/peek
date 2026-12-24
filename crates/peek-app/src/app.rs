@@ -69,6 +69,7 @@ enum Command {
     OpenRecordingsFolder,
     ToggleFullscreen,
     ToggleSidebar,
+    ToggleToolbar,
     Settings,
     CloseTab,
     SetTheme(Theme),
@@ -583,6 +584,7 @@ impl PeekApp {
                 }
             }
             ViewAction::Toast(t, k) => self.toast(t, k),
+            ViewAction::SaveSettings => self.save_settings(),
             ViewAction::StartRecording => {
                 let dir = self.store.recordings_dir();
                 if let Some(v) = self.session_mut(id) {
@@ -661,6 +663,11 @@ impl PeekApp {
             Command::ToggleSidebar => {
                 self.store.settings.sidebar_open = !self.store.settings.sidebar_open;
                 self.save_settings();
+            }
+            Command::ToggleToolbar => {
+                if let Some(s) = self.active_session_mut() {
+                    s.toggle_toolbar();
+                }
             }
             Command::Settings => self.settings_open = true,
             Command::CloseTab => {
@@ -2014,6 +2021,10 @@ impl PeekApp {
                         "Send system keys (Windows key, Alt+Tab, Print Screen) to the remote computer",
                     )
                     .changed();
+                changed |= ui
+                    .checkbox(&mut s.toolbar.handle, "Show the session toolbar's handle at the edge of the screen")
+                    .on_hover_text("Ctrl+Alt+Home shows and hides the toolbar either way.")
+                    .changed();
                 ui.add_space(8.0);
                 ui.label(RichText::new("Recordings").strong());
                 let dir =
@@ -2106,6 +2117,7 @@ impl PeekApp {
         }
         if matches!(self.active.and_then(|i| self.tabs.get(i)), Some(Tab::Session(_))) {
             statics.push(("Send Ctrl+Alt+Del".into(), Command::CtrlAltDel));
+            statics.push(("Show or hide the session toolbar".into(), Command::ToggleToolbar));
             statics.push(("Start or stop recording".into(), Command::ToggleRecording));
         }
         v.extend(statics);
@@ -2332,6 +2344,8 @@ impl PeekApp {
                 cmd = Some(6);
             } else if i.consume_shortcut(&sc(Modifiers::COMMAND, Key::Comma)) {
                 cmd = Some(7);
+            } else if i.consume_shortcut(&sc(Modifiers::CTRL | Modifiers::ALT, Key::Home)) {
+                cmd = Some(8);
             } else if !text_focus && self.fullscreen && i.consume_key(Modifiers::NONE, Key::Escape) {
                 cmd = Some(5);
             }
@@ -2347,6 +2361,7 @@ impl PeekApp {
             }
             Some(5) => self.set_fullscreen(ctx, !self.fullscreen),
             Some(7) => self.settings_open = true,
+            Some(8) => self.run_command(ctx, Command::ToggleToolbar),
             Some(6) if !self.tabs.is_empty() => {
                 self.active = Some(self.active.map_or(0, |a| (a + 1) % self.tabs.len()));
             }
@@ -2452,7 +2467,7 @@ impl eframe::App for PeekApp {
                     if self.last_shown != Some(s.id) && s.is_connected() {
                         s.take_focus();
                     }
-                    s.show(ui, &grabbed, &mut view_actions);
+                    s.show(ui, &grabbed, &mut self.store.settings.toolbar, &mut view_actions);
                 }
                 Some(Tab::Player(p)) => p.show(ui),
                 None => self.home(ui),

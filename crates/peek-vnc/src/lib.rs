@@ -365,13 +365,16 @@ struct InputState {
 }
 
 impl InputState {
+    fn meta_held(&self) -> bool {
+        self.down.contains_key(&KeyCode::MetaLeft) || self.down.contains_key(&KeyCode::MetaRight)
+    }
+
     fn chord_held(&self) -> bool {
         use KeyCode::*;
         let ctrl = self.down.contains_key(&ControlLeft) || self.down.contains_key(&ControlRight);
         let alt = self.down.contains_key(&AltLeft);
-        let meta = self.down.contains_key(&MetaLeft) || self.down.contains_key(&MetaRight);
         // Ctrl+Alt together is AltGr on Windows: let the text path handle it.
-        (ctrl ^ alt) || meta
+        (ctrl ^ alt) || self.meta_held()
     }
 
     fn handle(&mut self, ev: InputEvent, tx: &Tx) {
@@ -379,6 +382,11 @@ impl InputState {
             InputEvent::Key { code, down: true } => {
                 if code.is_printable() && !self.chord_held() {
                     return; // arrives as Text
+                }
+                // A held modifier is one press: repeating it means nothing, and some servers
+                // take each repeat for a new press.
+                if code.is_modifier() && self.down.contains_key(&code) {
+                    return;
                 }
                 let ks = code.keysym();
                 self.down.insert(code, ks);
@@ -389,6 +397,8 @@ impl InputState {
                     let _ = tx.send(msg_key(false, ks));
                 }
             }
+            // The key itself was sent as part of the chord.
+            InputEvent::Text(_) if self.meta_held() => {}
             InputEvent::Text(s) => {
                 for c in s.chars().filter(|c| !c.is_control()) {
                     let ks = char_to_keysym(c);
@@ -474,5 +484,26 @@ mod tests {
         s.handle(InputEvent::Key { code: KeyCode::KeyC, down: false }, &tx);
         let msgs: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
         assert_eq!(msgs, vec![msg_key(true, 0xffe3), msg_key(true, 0x63), msg_key(false, 0x63)]);
+    }
+
+    #[test]
+    fn windows_key_chords_send_super_and_each_key_once() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let mut s = InputState::default();
+        let key = |code, down| InputEvent::Key { code, down };
+        for ev in [
+            key(KeyCode::MetaLeft, true),
+            key(KeyCode::MetaLeft, true), // held: the keyboard repeats it
+            key(KeyCode::KeyC, true),
+            InputEvent::Text("c".into()),
+            key(KeyCode::KeyC, false),
+            key(KeyCode::MetaLeft, false),
+            InputEvent::Text("c".into()),
+        ] {
+            s.handle(ev, &tx);
+        }
+        let msgs: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        let sent = [(true, 0xffeb), (true, 0x63), (false, 0x63), (false, 0xffeb), (true, 0x63), (false, 0x63)];
+        assert_eq!(msgs, sent.map(|(down, ks)| msg_key(down, ks)));
     }
 }
