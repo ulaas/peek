@@ -180,7 +180,9 @@ mod tests {
         let before = s.clone();
         let mut flips = 0;
         let mut last = [before.grab_keyboard, before.toolbar.handle, before.show_stats, before.check_updates];
-        for y in (150..800).step_by(8) {
+        // The fonts, and with them the height, differ per system; a click outside would close it.
+        let dialog = ctx.memory(|m| m.area_rect(egui::Id::unique("settings"))).expect("the dialog is open");
+        for y in (dialog.top() as i32 + 8..dialog.bottom() as i32 - 8).step_by(8) {
             let pos = Pos2::new(420.0, y as f32);
             let press = |pressed| Event::PointerButton {
                 pos,
