@@ -256,8 +256,13 @@ mod imp {
     mod tests {
         use super::*;
 
+        /// Raw input is registered for the whole process, and starting the hook turns it off:
+        /// the tests that touch it take turns.
+        static RAW_INPUT: Mutex<()> = Mutex::new(());
+
         #[test]
         fn hook_thread_starts_and_stops() {
+            let _turn = RAW_INPUT.lock().unwrap_or_else(|e| e.into_inner());
             // MODE stays 0, so the hook passes every key on.
             for _ in 0..3 {
                 HookThread::start().expect("the hook installs").stop();
@@ -266,6 +271,7 @@ mod imp {
 
         #[test]
         fn raw_keyboard_input_is_turned_off() {
+            let _turn = RAW_INPUT.lock().unwrap_or_else(|e| e.into_inner());
             use windows_sys::Win32::UI::Input::GetRegisteredRawInputDevices;
             let size = size_of::<RAWINPUTDEVICE>() as u32;
             let registered = || {
