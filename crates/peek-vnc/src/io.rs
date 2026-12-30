@@ -15,6 +15,16 @@ impl<R: AsyncRead + Unpin> Reader<R> {
         Self { inner: BufReader::with_capacity(256 * 1024, r), stats }
     }
 
+    /// The connection itself, with nothing read ahead of it. An error when the
+    /// server already sent more: that would be lost, or smuggled in ahead of TLS.
+    pub fn into_inner(self) -> io::Result<R> {
+        if self.inner.buffer().is_empty() {
+            Ok(self.inner.into_inner())
+        } else {
+            Err(io::Error::other("the server spoke out of turn before encryption"))
+        }
+    }
+
     #[inline]
     fn count(&self, n: usize) {
         if let Some(s) = &self.stats {

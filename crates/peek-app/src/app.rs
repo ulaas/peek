@@ -464,7 +464,7 @@ impl PeekApp {
         };
         if ready {
             let creds = Credentials { username: endpoint.username.clone(), password, domain };
-            view.connect(&self.rt, ctx, creds, self.desired_px, self.keyboard_layout);
+            view.connect(&self.rt, ctx, creds, self.desired_px, self.keyboard_layout, &self.store.known_hosts);
         }
         if let Some(pid) = pid {
             self.store.library.touch(pid);
@@ -492,7 +492,13 @@ impl PeekApp {
         let mut profile_update = None;
         let pid = self.session_mut(id).and_then(|v| v.profile_id);
         let domain = pid.and_then(|pid| self.store.library.get(pid)).and_then(|p| p.domain.clone());
-        let Some(view) = self.session_mut(id) else { return };
+        // (Not `session_mut`: the store is read while the session is changed.)
+        let Some(view) = self.tabs.iter_mut().find_map(|t| match t {
+            Tab::Session(s) if s.id == id => Some(s),
+            _ => None,
+        }) else {
+            return;
+        };
         if !user.trim().is_empty() {
             view.endpoint.username = Some(user.trim().to_string());
         }
@@ -513,7 +519,7 @@ impl PeekApp {
         };
         if ready {
             let creds = Credentials { username: view.endpoint.username.clone(), password, domain };
-            view.connect(&rt, ctx, creds, desired, layout);
+            view.connect(&rt, ctx, creds, desired, layout, &self.store.known_hosts);
         } else {
             view.phase = Phase::NeedCredentials { message: None };
         }
@@ -2217,6 +2223,9 @@ impl PeekApp {
                 if trust {
                     self.store.known_hosts.trust(&w.endpoint, &w.current);
                     let _ = self.store.save_known_hosts();
+                    if let Some(v) = self.session_mut(w.session) {
+                        v.certificate_trusted();
+                    }
                 } else if let Some(v) = self.session_mut(w.session) {
                     v.disconnect();
                     v.phase = Phase::Disconnected { reason: Some("Certificate not trusted".into()), error: true };
@@ -2339,7 +2348,7 @@ impl eframe::App for PeekApp {
             if let Tab::Session(s) = tab
                 && let Some(creds) = s.take_due_reconnect()
             {
-                s.connect(&self.rt, &ctx, creds, self.desired_px, self.keyboard_layout);
+                s.connect(&self.rt, &ctx, creds, self.desired_px, self.keyboard_layout, &self.store.known_hosts);
             }
         }
 

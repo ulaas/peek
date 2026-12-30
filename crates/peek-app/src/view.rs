@@ -206,6 +206,7 @@ impl SessionView {
         credentials: Credentials,
         desired: (u32, u32),
         keyboard_layout: u32,
+        known_hosts: &peek_store::KnownHosts,
     ) {
         self.disconnect();
         self.last_creds = Some(credentials.clone());
@@ -219,6 +220,7 @@ impl SessionView {
         let repaint = ctx.clone();
         handle.frame.set_waker(move || repaint.request_repaint());
         let req = ConnectRequest {
+            known_identity: known_hosts.get(&self.endpoint).map(str::to_string),
             endpoint: self.endpoint.clone(),
             credentials,
             options: SessionOptions {
@@ -682,6 +684,13 @@ impl SessionView {
                 LocalClip::Text(t) => SessionCommand::ClipboardText(t),
                 LocalClip::Files(f) => SessionCommand::ClipboardFiles(f),
             });
+        }
+    }
+
+    /// Connect again if the session ended over a certificate that is trusted now.
+    pub fn certificate_trusted(&mut self) {
+        if self.last_creds.is_some() && matches!(self.phase, Phase::Disconnected { .. }) {
+            self.reconnect = Some((Instant::now(), self.attempts));
         }
     }
 

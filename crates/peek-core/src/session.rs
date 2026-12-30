@@ -66,6 +66,9 @@ pub struct ConnectRequest {
     pub endpoint: Endpoint,
     pub credentials: Credentials,
     pub options: SessionOptions,
+    /// The certificate fingerprint this server had last time. A backend that
+    /// sends the password itself does not send it to another one.
+    pub known_identity: Option<String>,
 }
 
 #[derive(Clone, Debug)]

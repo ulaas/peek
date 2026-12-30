@@ -7,8 +7,10 @@
 mod decode;
 mod handshake;
 mod io;
+mod tls;
 
 use crate::decode::*;
+use crate::handshake::{NoCertificate, SignIn, SignedIn};
 use crate::io::{Msg, Reader};
 use anyhow::{Context, bail};
 use peek_core::{
@@ -104,21 +106,40 @@ fn msg_set_desktop_size(w: u32, h: u32, screen_id: u32) -> Vec<u8> {
         .0
 }
 
+/// Connect and sign in, encrypted where the server has a certificate for it.
+async fn sign_in(req: &ConnectRequest, ctx: &SessionContext) -> anyhow::Result<SignedIn> {
+    let addr = req.endpoint.socket_addr();
+    let mut encrypt = true;
+    loop {
+        ctx.events.status(format!("Connecting to {addr}"));
+        let stream = tokio::time::timeout(Duration::from_secs(15), TcpStream::connect(&addr))
+            .await
+            .context("connection timed out")?
+            .with_context(|| format!("could not reach {addr}"))?;
+        stream.set_nodelay(true)?;
+        ctx.events.status("Negotiating");
+        let how = SignIn {
+            host: &req.endpoint.host,
+            credentials: &req.credentials,
+            known_identity: req.known_identity.as_deref(),
+            encrypt,
+            shared: true,
+            stats: Some(ctx.stats.clone()),
+        };
+        let identity = |fingerprint| ctx.events.send(SessionEvent::ServerIdentity { fingerprint });
+        match handshake::handshake(Box::new(stream), &how, identity).await {
+            // A choice cannot be taken back: once more, without encryption, as
+            // Peek has always connected to these.
+            Err(e) if encrypt && e.is::<NoCertificate>() => encrypt = false,
+            result => return result,
+        }
+    }
+}
+
 /// Run a VNC session until it ends. Errors are returned to the caller, which
 /// reports them to the UI.
 pub async fn run(req: ConnectRequest, mut ctx: SessionContext) -> anyhow::Result<Option<String>> {
-    let addr = req.endpoint.socket_addr();
-    ctx.events.status(format!("Connecting to {addr}"));
-    let stream = tokio::time::timeout(Duration::from_secs(15), TcpStream::connect(&addr))
-        .await
-        .context("connection timed out")?
-        .with_context(|| format!("could not reach {addr}"))?;
-    stream.set_nodelay(true)?;
-    let (rh, mut wh) = stream.into_split();
-    let mut r = Reader::new(rh, Some(ctx.stats.clone()));
-
-    ctx.events.status("Negotiating");
-    let init = handshake::handshake(&mut r, &mut wh, req.credentials.password.as_deref(), true).await?;
+    let SignedIn { reader: r, writer: mut wh, init, encrypted } = sign_in(&req, &ctx).await?;
     let (w, h) = (init.width as u32, init.height as u32);
     ctx.frame.write().resize(w, h);
 
@@ -126,8 +147,10 @@ pub async fn run(req: ConnectRequest, mut ctx: SessionContext) -> anyhow::Result
     hello.extend(msg_set_encodings(&encodings()));
     hello.extend(msg_update_request(false, w, h));
     wh.write_all(&hello).await?;
+    wh.flush().await?;
 
-    ctx.events.send(SessionEvent::Connected { width: w, height: h, detail: format!("VNC · {}", init.name) });
+    let kind = if encrypted { "VNC, encrypted" } else { "VNC" };
+    ctx.events.send(SessionEvent::Connected { width: w, height: h, detail: format!("{kind} · {}", init.name) });
 
     let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
     let stats = ctx.stats.clone();
@@ -137,7 +160,7 @@ pub async fn run(req: ConnectRequest, mut ctx: SessionContext) -> anyhow::Result
             while let Ok(more) = rx.try_recv() {
                 buf.extend(more);
             }
-            if wh.write_all(&buf).await.is_err() {
+            if wh.write_all(&buf).await.is_err() || wh.flush().await.is_err() {
                 break;
             }
             stats.add_out(buf.len());

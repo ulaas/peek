@@ -388,6 +388,10 @@ impl KnownHosts {
         }
     }
 
+    pub fn get(&self, e: &Endpoint) -> Option<&str> {
+        self.hosts.get(&Self::key(e)).map(String::as_str)
+    }
+
     pub fn trust(&mut self, e: &Endpoint, fingerprint: &str) {
         self.hosts.insert(Self::key(e), fingerprint.to_string());
     }

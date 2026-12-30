@@ -524,6 +524,7 @@ mod tests {
             endpoint: peek_core::Endpoint::parse("host").unwrap(),
             credentials: Default::default(),
             options: Default::default(),
+            known_identity: None,
         };
         req.credentials.username = Some("CORP\\alice".into());
         let cfg = connector_config(&req, 800, 600);
@@ -549,6 +550,7 @@ mod tests {
             endpoint: peek_core::Endpoint::parse("host").unwrap(),
             credentials: Default::default(),
             options: Default::default(),
+            known_identity: None,
         };
         req.options.experience = ConnectionSpeed::Modem.experience();
         let cfg = connector_config(&req, 800, 600);

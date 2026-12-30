@@ -12,7 +12,7 @@ Working today:
 
 - **RDP** on IronRDP: TLS + NLA (CredSSP), RemoteFX, dynamic resize, text and file clipboard, certificate trust on first use
 - **Audio** (RDP): own low-latency output in the device's native format, Opus or PCM from the server, remote volume, per-session volume and mute, speaker indicator on tabs
-- **VNC**: in-house RFB 3.3–3.8 client with None/VNC auth and Raw, CopyRect, RRE, Hextile, ZRLE, Tight + JPEG decoders
+- **VNC**: in-house RFB 3.3–3.8 client, encrypted where the server offers TLS with a certificate (VeNCrypt X509: gevrek, TigerVNC), None/VNC auth otherwise, and Raw, CopyRect, RRE, Hextile, ZRLE, Tight + JPEG decoders
 - Tabs, connection library (groups, favorites, search, recent), OS keychain for passwords, `.rdp` import
 - User names as `DOMAIN\user`, `user@domain` or `MicrosoftAccount\you@outlook.com` (Microsoft accounts are sent as a UPN)
 - Per-connection screen size: match the window, a preset or custom (default 1920 × 1080)

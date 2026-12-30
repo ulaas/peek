@@ -4,6 +4,10 @@ The release workflow publishes the section for the tag being released as its not
 
 ## Unreleased
 
+### Added
+
+- VNC: encrypted connections to servers that offer TLS with a certificate (VeNCrypt X509), such as gevrek and TigerVNC. The certificate is remembered on the first connection; if it changes later, Peek warns before it sends the password
+
 ### Fixed
 
 - Windows: the window no longer freezes for good when a taskbar starts (Explorer restarting, or a window manager with its own tray) while another program moves the window
