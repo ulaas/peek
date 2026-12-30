@@ -325,9 +325,9 @@ impl Tight {
     ) -> anyhow::Result<()> {
         let (wu, hu) = (w as usize, h as usize);
         let ctl = r.u8().await?;
-        for i in 0..4 {
+        for (i, z) in self.zs.iter_mut().enumerate() {
             if ctl & (1 << i) != 0 {
-                self.zs[i].reset(true);
+                z.reset(true);
             }
         }
         out.clear();

@@ -150,36 +150,6 @@ pub fn safe_file_name(s: &str) -> String {
     s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '.' { c } else { '_' }).collect()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn civil_dates() {
-        assert_eq!(civil(0), (1970, 1, 1));
-        assert_eq!(civil(20_742), (2026, 10, 16));
-        assert_eq!(civil(11_016), (2000, 2, 29));
-    }
-
-    #[test]
-    fn only_https_urls_open() {
-        assert!(is_https_url("https://github.com/ulaas/peek/releases/tag/v0.6.0"));
-        for bad in [
-            "http://github.com/ulaas/peek",
-            "file:///etc/passwd",
-            "https://",
-            "https:///x",
-            "https://github.com/a b",
-            "https://github.com/\"&calc",
-            "C:\\Windows\\System32\\calc.exe",
-            "",
-        ] {
-            assert!(!is_https_url(bad), "{bad}");
-            assert!(!open_url(bad), "{bad}");
-        }
-    }
-}
-
 /// What the OS clipboard holds, as far as sessions can pass it on.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LocalClip {
@@ -240,4 +210,34 @@ pub fn window_background(window: &impl raw_window_handle::HasWindowHandle, color
         }
     }
     COLOR.store(colorref, Ordering::Relaxed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn civil_dates() {
+        assert_eq!(civil(0), (1970, 1, 1));
+        assert_eq!(civil(20_742), (2026, 10, 16));
+        assert_eq!(civil(11_016), (2000, 2, 29));
+    }
+
+    #[test]
+    fn only_https_urls_open() {
+        assert!(is_https_url("https://github.com/ulaas/peek/releases/tag/v0.6.0"));
+        for bad in [
+            "http://github.com/ulaas/peek",
+            "file:///etc/passwd",
+            "https://",
+            "https:///x",
+            "https://github.com/a b",
+            "https://github.com/\"&calc",
+            "C:\\Windows\\System32\\calc.exe",
+            "",
+        ] {
+            assert!(!is_https_url(bad), "{bad}");
+            assert!(!open_url(bad), "{bad}");
+        }
+    }
 }
