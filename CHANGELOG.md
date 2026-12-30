@@ -2,6 +2,12 @@
 
 The release workflow publishes the section for the tag being released as its notes.
 
+## Unreleased
+
+### Fixed
+
+- Windows: the window no longer freezes for good when a taskbar starts (Explorer restarting, or a window manager with its own tray) while another program moves the window
+
 ## 0.7.0
 
 The session toolbar stays out of the way, and Windows key shortcuts reach the remote computer.

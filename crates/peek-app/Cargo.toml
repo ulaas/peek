@@ -53,3 +53,7 @@ libc = "0.2.192"
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6.2"
 windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Input", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+
+# A real window of the version eframe uses, for the test in `taskbar.rs`.
+[target.'cfg(windows)'.dev-dependencies]
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06"] }

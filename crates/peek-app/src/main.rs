@@ -10,6 +10,8 @@ mod macos;
 mod mark;
 mod player;
 mod settings;
+#[cfg(windows)]
+mod taskbar;
 mod theme;
 mod toolbar;
 mod update;
@@ -95,6 +97,10 @@ fn main() -> eframe::Result {
     let creator: eframe::AppCreator<'_> = Box::new(move |cc| {
         #[cfg(target_os = "macos")]
         macos::set_context(&cc.egui_ctx);
+        #[cfg(windows)]
+        if !taskbar::keep_from_winit(cc) {
+            tracing::warn!("could not keep a starting taskbar's message from winit");
+        }
         Ok(Box::new(app::PeekApp::new(cc, handle, arg)))
     });
     run(options, creator)
